@@ -75,6 +75,13 @@ P.forceClose = true
 run(16, {})
 check("in place, no damage 15 s even close: skipped for a minute and counted",
     P.randomSkip[st2.model] ~= nil and P.randomCant == 1 and putBack[st2.model] == nil)
+-- 7b. the Tyrant (BOSS_HOLD), tagged nearest by Random: never skipped
+local ty = enemy("Tyrant of the Skies", v3(0, 300, 0))
+pile = { ty }
+P.forceClose, P.randomCant = true, 0
+run(16, {})
+check("in place, the Tyrant, no damage 15 s: never skipped (Random keeps him)",
+    P.randomSkip[ty.model] == nil and P.randomCant == 0)
 P.pileInPlace, P.forceClose = false, false
 
 -- ---------------------------------------------------------------- WHY NO DAMAGE (the note)

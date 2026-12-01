@@ -42,3 +42,4 @@ local pile, pileCentre = {}, v3(0, 0, 0)
 local pileScanAt, simAt = 0, 0
 local lastDest = setmetatable({}, { __mode = "k" })
 local function refreshPile() pileScanAt = os.clock() end
+local BOSS_HOLD = { ["Tyrant of the Skies"] = true }

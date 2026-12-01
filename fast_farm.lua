@@ -785,7 +785,7 @@ local CFG = {
 
 -- THE BUILD (user, 2026-10-07: "did you really push it?"): printed at load,
 -- on the panel's title, and in the hop carry - bumped with every change.
-local P = { running = false, config = CFG, handsOff = false, build = "2026-12-01.1" }
+local P = { running = false, config = CFG, handsOff = false, build = "2026-12-01.2" }
 _G.BFF = P
 -- PACKS (2026-11-22): what a key opens. The gate sets _G.BFF_ENT (feature ->
 -- expiry, 0 = for ever) and _G.BFF_KIND before this runs. No key (the raw
@@ -4248,8 +4248,25 @@ local function buildRandomPile(around, radius, pullAll)
         end
         return best
     end
+    -- THE BOSS THAT FLIES IN RANDOM (user, 2026-12-01: "random is anyone who
+    -- is close gets the attack first ... if it is the Tyrant of the Skies,
+    -- random will work on him"). The nearest is still the one tagged; a
+    -- BOSS_HOLD one is never pulled into a ring (the server flies him: a pull
+    -- is a ghost, no damage, put back, skipped - Random went to the normal
+    -- mobs). Tagged = fought where he is (held by holdOne while ours, else
+    -- followed), and KEPT until he dies or leaves the radius: he moves, and
+    -- the nearest must not flip between him and a mob every tenth of a second.
+    for _, e in ipairs(free) do
+        if e.model == P.inPlaceTarget and BOSS_HOLD[e.name] then return { e }, e.root.Position, true end
+    end
+    local pullable = {}
+    for _, e in ipairs(free) do
+        if not BOSS_HOLD[e.name] then table.insert(pullable, e) end
+    end
     if #free > 0 then
         local anchor = nearest(free)
+        if BOSS_HOLD[anchor.name] then return { anchor }, anchor.root.Position, true end
+        free = pullable
         if not CFG.Magnet then return { anchor }, anchor.root.Position, true end
         local cap = math.max(1, math.floor(CFG.GrabMax or 12))
         -- The pile holds (buildPile): a new one joins within its own pull
@@ -4481,13 +4498,21 @@ do
         P.holdNote = tostring(e.name or "?") .. ": held by the magnet"
     end
 
+    -- Is THIS fight one that holds? The boss / elite hunt says so (pileCur.hold);
+    -- Random and Raid tag a BOSS_HOLD one in place when he is the nearest.
+    function P.holdFight()
+        if pileCur and pileCur.hold then return true end
+        local e = P.pileInPlace and pile[1]
+        return (e and BOSS_HOLD[e.name]) and true or false
+    end
+
     function magnetTick()
         if not (P.running and pileActive and CFG.Magnet and pileCentre) then return end
         local now = os.clock()
         if now - pileScanAt > 0.1 then refreshPile() end
         if P.pileInPlace then                              -- fought where it stands
             P.pileHeld = 0
-            if pileCur and pileCur.hold then holdOne(now) end
+            if P.holdFight() then holdOne(now) end
             return
         end
         if now - simAt > 1 then
@@ -4619,7 +4644,8 @@ local function checkPutBack()
             -- An elite is never skipped: it is the only one there is. The M1
             -- way found for it is doubted instead and looked for again (it may
             -- have been "found" while another player's hits took the HP off).
-            if not (pileCur and pileCur.elite) then
+            -- Nor is a boss that flies (BOSS_HOLD): Random tagged him nearest.
+            if not (pileCur and pileCur.elite) and not BOSS_HOLD[e.name] then
                 P.randomSkip[e.model] = now + 60
                 P.randomCant += 1
             elseif P.reprobe then
@@ -4762,7 +4788,7 @@ local function applyPose()
         attacking = false
         -- A boss that flies (BOSS_HOLD): the flight chases where it is now,
         -- not where it was at take-off.
-        flyTo(pos, { face = pileCentre, chase = (pileCur and pileCur.hold) and poseTarget or nil })
+        flyTo(pos, { face = pileCentre, chase = P.holdFight() and poseTarget or nil })
         attacking = was
         return
     end

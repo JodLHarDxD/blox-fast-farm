@@ -44,3 +44,4 @@ local countedDead = {}        -- refreshPile clears a living one's death record
 local P = {}
 local CFG = { Magnet = true, GrabRadius = 300, GrabMax = 12, PullOthers = true, OthersRadius = 100, MaxPull = 300, LearnLeash = true }
 
+local BOSS_HOLD = { ["Tyrant of the Skies"] = true }
