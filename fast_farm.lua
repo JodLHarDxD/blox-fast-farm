@@ -785,7 +785,7 @@ local CFG = {
 
 -- THE BUILD (user, 2026-10-07: "did you really push it?"): printed at load,
 -- on the panel's title, and in the hop carry - bumped with every change.
-local P = { running = false, config = CFG, handsOff = false, build = "2026-11-28.1" }
+local P = { running = false, config = CFG, handsOff = false, build = "2026-12-01.1" }
 _G.BFF = P
 -- PACKS (2026-11-22): what a key opens. The gate sets _G.BFF_ENT (feature ->
 -- expiry, 0 = for ever) and _G.BFF_KIND before this runs. No key (the raw
@@ -940,6 +940,17 @@ end
 -- the elite hunt.
 LIVE_RAIDBOSS = { ["Dough King"] = true, ["Cake Prince"] = true, ["rip_indra True Form"] = true,
     ["Soul Reaper"] = true, ["Tyrant of the Skies"] = true, Darkbeard = true }
+-- THE BOSS THAT FLIES (user, 2026-12-01: "the Tyrant of the Skies ... is not
+-- hitting the boss, just stuck in the sky. The magnet should work; even if he
+-- flies away, keep him in the distance and attack, the way it attacks
+-- rip_indra"). The Tyrant uses the Eagle's flight the whole fight (Fandom /
+-- the guides: "highly mobile, dodges single-target moves"). Fought in place
+-- like every other boss, the farm stood where he WAS: a gap over InstantHop
+-- was a flight to a spot fixed at take-off, and he was gone when it got
+-- there. These are held by the magnet where they are (magnetTick's holdOne:
+-- frozen, while the server hands us their physics), else followed every
+-- frame, and a flight to them chases where they are now.
+BOSS_HOLD = { ["Tyrant of the Skies"] = true }
 -- fruit = { name, spot } of the dearest fruit lying here (nil = none read).
 -- Returns { key, rank, mode, pack, title } or nil: a headline with no hunt.
 -- R4 F3: short titles - the card itself means "in this server".
@@ -2977,6 +2988,11 @@ flyTo = function(goal, opts)
         if not r2 then break end
         local here = r2.Position
         if (here - wrote).Magnitude > 25 then pulled += 1 end
+        -- opts.chase: a goal that moves (a boss that flies) - where it is now.
+        if opts.chase then
+            local okC, g = pcall(opts.chase)
+            if okC and g then goal = g end
+        end
         local d = goal - here
         local m = d.Magnitude
         if m <= arrive then arrived = true break end
@@ -4393,11 +4409,87 @@ do
     local GOLDEN = math.pi * (3 - math.sqrt(5))
     local slotOf = setmetatable({}, { __mode = "k" })
 
+    -- THE BOSS THAT FLIES (BOSS_HOLD, pileCur.hold): one target, fought in
+    -- place, but HELD where it was when the hold began - frozen like a pile
+    -- member, its flight's movers removed. Only while it is ours: a write on
+    -- one the server still flies moves it on your screen alone, and the farm
+    -- would hang by that ghost, hitting nothing (the "stuck in the sky").
+    -- HOLD_MISS frames in a row not where it was written = not ours: no
+    -- write for HOLD_OFF s (ownership can come to you later, closer), and
+    -- meanwhile FOLLOWED - the pile's centre is where it really is, this
+    -- frame, and you are put by it (P.poseFollow) instead of every few
+    -- tenths of a second when the fight's loop comes round.
+    local HOLD_MISS, HOLD_OFF = 10, 15
+    local holdSpot = setmetatable({}, { __mode = "k" })   -- model -> where it is held
+    local holdMiss = setmetatable({}, { __mode = "k" })   -- model -> frames in a row not held
+    local holdOff  = setmetatable({}, { __mode = "k" })   -- model -> no write until
+    P.holdNote = nil
+    local function holdOne(now)
+        local e = pile[1]
+        if not (e and e.model.Parent and e.hum.Health > 0) then return end
+        if now - simAt > 1 then
+            simAt = now
+            if sethiddenproperty then
+                pcall(sethiddenproperty, player, "SimulationRadius", math.huge)
+            end
+        end
+        local m = e.model
+        local prev = lastDest[m]
+        if prev then
+            if (e.root.Position - prev).Magnitude < 4 then
+                holdMiss[m] = 0
+                P.heldAt[m] = now
+                P.pileOwned = 1
+            else
+                holdMiss[m] = (holdMiss[m] or 0) + 1
+                if holdMiss[m] >= HOLD_MISS then
+                    holdOff[m], holdMiss[m], lastDest[m], holdSpot[m] = now + HOLD_OFF, 0, nil, nil
+                    P.pileOwned = 0
+                    P.holdNote = string.format("%s: not ours to hold - followed (the hold is tried again in %ds)",
+                        tostring(e.name or "?"), HOLD_OFF)
+                    print("[BFF] boss: " .. P.holdNote)
+                end
+            end
+        end
+        if holdOff[m] and now < holdOff[m] then
+            -- Not ours: where it really is, this frame.
+            pileCentre = e.root.Position
+            if P.poseFollow then pcall(P.poseFollow) end
+            return
+        end
+        holdOff[m] = nil
+        local at = holdSpot[m] or e.root.Position
+        holdSpot[m] = at
+        pcall(function()
+            local hum = e.hum
+            if hum.WalkSpeed ~= 0 or not hum.PlatformStand then
+                hum.WalkSpeed, hum.JumpPower, hum.PlatformStand = 0, 0, true
+            end
+            e.root.CFrame = CFrame.new(at)
+            e.root.AssemblyLinearVelocity  = Vector3.zero
+            e.root.AssemblyAngularVelocity = Vector3.zero
+            for _, d in ipairs(e.root:GetChildren()) do
+                if d:IsA("BodyMover") or d:IsA("LinearVelocity") or d:IsA("VectorForce")
+                    or d:IsA("AlignPosition") then
+                    d:Destroy()
+                end
+            end
+        end)
+        lastDest[m] = at
+        pileCentre = at
+        P.pileHeld = 1
+        P.holdNote = tostring(e.name or "?") .. ": held by the magnet"
+    end
+
     function magnetTick()
         if not (P.running and pileActive and CFG.Magnet and pileCentre) then return end
         local now = os.clock()
         if now - pileScanAt > 0.1 then refreshPile() end
-        if P.pileInPlace then P.pileHeld = 0 return end   -- fought where it stands
+        if P.pileInPlace then                              -- fought where it stands
+            P.pileHeld = 0
+            if pileCur and pileCur.hold then holdOne(now) end
+            return
+        end
         if now - simAt > 1 then
             simAt = now
             if sethiddenproperty then
@@ -4668,11 +4760,26 @@ local function applyPose()
     if r and (pos - r.Position).Magnitude > (CFG.InstantHop or 150) then
         local was = attacking
         attacking = false
-        flyTo(pos, { face = pileCentre })
+        -- A boss that flies (BOSS_HOLD): the flight chases where it is now,
+        -- not where it was at take-off.
+        flyTo(pos, { face = pileCentre, chase = (pileCur and pileCur.hold) and poseTarget or nil })
         attacking = was
         return
     end
     lockAt(pos, pileCentre)
+end
+
+-- FOLLOWED EVERY FRAME (the boss that flies, not ours to hold: holdOne).
+-- The fight's loop puts you once a round, and a round with a cast in it is
+-- most of a second - long enough for a flyer to be out of reach. Only the
+-- short step: a gap over InstantHop is applyPose's chasing flight.
+function P.poseFollow()
+    if flying then return end
+    local pos = poseTarget()
+    local _, r = parts()
+    if pos and r and (pos - r.Position).Magnitude <= (CFG.InstantHop or 150) then
+        lockAt(pos, pileCentre)
+    end
 end
 
 local function setPose(p)
@@ -10286,7 +10393,7 @@ do
             end
             E.missSince = nil
             local model, hum = e.model, e.hum
-            local why = fight({ name = name, elite = true }, { [name] = true })
+            local why = fight({ name = name, elite = true, hold = BOSS_HOLD[name] or nil }, { [name] = true })
             if why ~= "empty" then return false end           -- hurt / 30 s sweep / a fruit: the next step
             return hum.Health <= 0 or model.Parent == nil      -- walked off / parked: look again
         end
