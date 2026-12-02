@@ -13,6 +13,10 @@
 --   startFails _G.BFF.start errors
 --   uid        the account's UserId (default 42)
 --   keyFor     a key file (bff_key_<id>.txt) for this UserId is in the folder
+--   hop        the hop's file (bff_elite_hop_<uid>.json): { resume, age, from,
+--              arrived, uid } - age = seconds since the hop (fresh 300 s)
+--   job        this server's JobId (default "job-here")
+--   queuedAt   the hop's queued copy shows up (_G.BFF) at this clock
 -- The file runs as RUN(game, task, print); its `return`s end RUN.
 local NOW = 1794290000
 local FILES, GETS, STARTS, CLOCK, GET_AT, PRINT_AT
@@ -30,6 +34,13 @@ local HttpService = {}
 -- Just enough JSON: the note is { at = n, start = b }.
 function HttpService:JSONDecode(s)
     if s == "{}" then return {} end
+    if string.find(s, '"resume"', 1, true) then
+        local function str(k) return string.match(s, '"' .. k .. '"%s*:%s*"([^"]*)"') end
+        local fu = string.match(s, '"freshUntil"%s*:%s*(%d+)')
+        local uid = string.match(s, '"userId"%s*:%s*(%d+)')
+        return { resume = string.match(s, '"resume"%s*:%s*(%a+)') == "true", freshUntil = tonumber(fu),
+            fromJob = str("fromJob"), arrivedJob = str("arrivedJob"), userId = tonumber(uid) }
+    end
     local at = string.match(s, '"at"%s*:%s*(%d+)')
     local st = string.match(s, '"start"%s*:%s*(%a+)')
     if not at then error("bad json") end
@@ -61,10 +72,17 @@ local function mk(opts)
         FILES["bff_crash_resume.json"] = opts.raw
     end
     if opts.noDelfile then delfile = nil else delfile = function(n) FILES[n] = nil end end
+    if opts.hop then
+        local h = opts.hop
+        local uid = h.uid or opts.uid or 42
+        FILES["bff_elite_hop_" .. tostring(opts.uid or 42) .. ".json"] = string.format(
+            '{"resume": %s, "freshUntil": %d, "fromJob": "%s"%s, "userId": %d}', tostring(h.resume ~= false),
+            NOW + 300 - (h.age or 30), h.from or "job-before", h.arrived and (', "arrivedJob": "' .. h.arrived .. '"') or "", uid)
+    end
     if opts.keyFor then FILES["bff_key_" .. tostring(opts.keyFor) .. ".txt"] = "BFF-TEST" end
     local printed = {}
     local loaded = opts.loaded ~= false
-    local game = { PlaceId = loaded and opts.place or 0 }
+    local game = { PlaceId = loaded and opts.place or 0, JobId = opts.job or "job-here" }
     function game:IsLoaded() return loaded end
     game.Loaded = { Wait = function() loaded = true game.PlaceId = opts.place end }
     function game:GetService(n)
@@ -78,7 +96,12 @@ local function mk(opts)
         if opts.getFails then error("HttpGet failed") end
         return "-- fast_farm source"
     end
-    local task = { wait = function(s) CLOCK += (s or 0.03) end }
+    local task = { wait = function(s)
+        CLOCK += (s or 0.03)
+        if opts.queuedAt and CLOCK >= opts.queuedAt and not _G.BFF then
+            _G.BFF = { running = true, start = function() STARTS += 1 end }
+        end
+    end }
     local function pr(s) table.insert(printed, s) table.insert(PRINT_AT, CLOCK) end
     return { game = game, task = task, print = pr, printed = printed }
 end

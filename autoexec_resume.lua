@@ -9,6 +9,18 @@
 -- modes back, so Start runs what you had on.
 -- Why (2026-11-10): Velocity 1.6.0 crashes Roblox every few joins; the user
 -- keeps the script on it until Velocity ships a fix.
+--
+-- AFTER A HOP, TOO (2026-12-02, user: "server hopping is not working"). A hop
+-- reloads the farm through queue_on_teleport - ONE copy, run in the first
+-- server the teleport lands in. The log 2026-12-02 08:03: the hop landed, the
+-- new server dropped the client 14 s later ("Disconnected from game, please
+-- reconnect" - old servers shut down after a game update), the reconnect came
+-- in through Home, and the queued copy had died with the dropped server: no
+-- farm. Now any join reads the hop's own file (bff_elite_hop_<UserId>.json,
+-- what fast_farm carries to the next server): resume on, under 5 minutes old,
+-- written in ANOTHER server and not taken in this one = the farm is loaded
+-- here. The queued copy gets 20 s to come first; fast_farm's own takeCarry
+-- then resumes the hunt from that same file.
 
 -- PlaceId is only certain once the game has loaded.
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -38,18 +50,49 @@ local function note()
     if ok and type(t) == "table" and tonumber(t.at) and os.time() - t.at <= 300 then return t end
     return nil
 end
-if not note() then return end
+
+-- The hop's note: resume on, fresh, from another server, not taken here yet.
+local function hopNote()
+    local ok, t = pcall(function()
+        local uid = game:GetService("Players").LocalPlayer.UserId
+        local f = "bff_elite_hop_" .. tostring(uid) .. ".json"
+        if not isfile(f) then return nil end
+        local d = HttpService:JSONDecode(readfile(f))
+        if type(d) == "table" and d.userId ~= nil and d.userId ~= uid then return nil end
+        return d
+    end)
+    if not (ok and type(t) == "table") then return nil end
+    if t.resume ~= true then return nil end
+    if not (tonumber(t.freshUntil) and os.time() <= t.freshUntil) then return nil end
+    if t.fromJob == game.JobId or t.arrivedJob == game.JobId then return nil end
+    return t
+end
+
+local kind = (note() and "crash") or (hopNote() and "hop") or nil
+if not kind then return end
 
 -- The start place sends a Second or Third Sea account on to its sea within
 -- seconds, and that teleport ends this copy: wait here, so the farm loads in
 -- the server you stay in. The note is still there for that server's copy.
 if game.PlaceId == START_PLACE then task.wait(25) end
-local t = note()
+-- A hop's own queued copy comes first: 20 s for it to show up.
+if kind == "hop" then
+    for _ = 1, 40 do
+        if _G.BFF then return end
+        task.wait(0.5)
+    end
+end
+local t
+if kind == "crash" then t = note() else t = hopNote() and { start = true } or nil end
 if not t then return end              -- another copy took it meanwhile
 if _G.BFF then return end             -- loaded already (by hand, or a hop's queued reload)
 
 -- Used up BEFORE the load: a crash during the load must not come back to it.
-if delfile then pcall(delfile, FLAG) else pcall(writefile, FLAG, "{}") end
+-- (The hop's file stays: fast_farm's takeCarry reads it to resume the hunt.)
+if kind == "crash" then
+    if delfile then pcall(delfile, FLAG) else pcall(writefile, FLAG, "{}") end
+end
+local LABEL = (kind == "crash") and "crash resume" or "hop resume"
 
 local url = _G.BFF_SOURCE
 if not url then
@@ -64,12 +107,12 @@ local got, src = pcall(function() return game:HttpGet(url .. buster .. tostring(
 -- a print straight after HttpGet killed the client, 2026-11-06).
 task.wait()
 if not got or type(src) ~= "string" then
-    print("[BFF] crash resume: fast_farm could not be downloaded - load it by hand")
+    print("[BFF] " .. LABEL .. ": fast_farm could not be downloaded - load it by hand")
     return
 end
 local fn = loadstring(src)
 if not fn then
-    print("[BFF] crash resume: fast_farm did not compile - load it by hand")
+    print("[BFF] " .. LABEL .. ": fast_farm did not compile - load it by hand")
     return
 end
 _G.BFF_SOURCE = url
@@ -88,4 +131,4 @@ else
         how = pcall(_G.BFF.start) and ", farm started again" or ", Start failed - press it by hand"
     end
 end
-print("[BFF] crash resume: fast_farm reloaded" .. how)
+print("[BFF] " .. LABEL .. ": fast_farm reloaded" .. how)

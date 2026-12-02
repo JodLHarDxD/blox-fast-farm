@@ -190,4 +190,21 @@ HOLD = false
 E.chalice = true
 check("chalice seen here: blocked", P.hopBlocked() ~= nil)
 
+-- ONE ACCOUNT HOPS AT A TIME (2026-12-02: two accounts teleporting together
+-- on a 7.3 GB PC were both dropped). Another account mid-hop: wait, then go.
+reset()
+ROWS, TURN = servers(), { left = 3 }
+hop("test")
+check("another account hopping: waited for its turn, then joined", TURN.left == 0 and #log.joins >= 1, #log.joins)
+check("...the turn taken before the teleport", log.turnBeforeJoin == true and log.turns >= 1, log.turns)
+check("...the journal has the wait and the hop out", table.find(log.diag, "waited") ~= nil
+    and table.find(log.diag, "hop out") ~= nil, table.concat(log.diag, ","))
+check("...a refused join is journaled and frees the turn", table.find(log.diag, "join refused") ~= nil
+    and log.turnDone == true, table.concat(log.diag, ","))
+reset()
+ROWS = servers()
+hop("test")
+check("nobody else hopping: no wait in the journal", table.find(log.diag, "waited") == nil and #log.joins >= 1,
+    table.concat(log.diag, ","))
+
 print(all and "ALL PASS" or "SOME FAILED")

@@ -89,4 +89,45 @@ check("key file: farm started", STARTS == 1, STARTS)
 w = run({ place = SECOND, flag = { start = true }, uid = 42, keyFor = 7 })
 check("other account's key: raw file", string.find(GETS[1] or "", "fast_farm.lua?cb=", 1, true) ~= nil, GETS[1])
 
+-- ---------------------------------------------------------------- AFTER A HOP (2026-12-02)
+-- The hop landed, the new server dropped the client, the reconnect came in
+-- through Home: the queued copy died with the dropped server. The hop's file
+-- brings the farm back.
+local HOPF = "bff_elite_hop_42.json"
+-- H1. dropped and reconnected: no queued copy - loaded after its 20 s, started
+w = run({ place = SECOND, hop = { resume = true } })
+check("hop, no queued copy: loaded after waiting 20 s for it", w.ok and #GETS == 1 and CLOCK >= 20, tostring(w.err) .. " " .. CLOCK)
+check("hop: started", STARTS == 1, STARTS)
+check("hop: says hop resume", w.printed[#w.printed] == "[BFF] hop resume: fast_farm reloaded, farm started again", w.printed[#w.printed])
+check("hop: the hop's file is kept (fast_farm's takeCarry reads it)", FILES[HOPF] ~= nil)
+-- H2. the queued copy came (a normal hop): no second copy
+w = run({ place = SECOND, hop = { resume = true }, queuedAt = 5 })
+check("hop, the queued copy came: nothing loaded, no Start", w.ok and #GETS == 0 and STARTS == 0, #GETS)
+-- H3. a stopped farm (resume off): nothing
+w = run({ place = SECOND, hop = { resume = false } })
+check("hop with resume off: nothing", w.ok and #GETS == 0, #GETS)
+-- H4. an old hop (over 5 min): nothing
+w = run({ place = SECOND, hop = { resume = true, age = 400 } })
+check("hop over 5 min old: nothing", w.ok and #GETS == 0, #GETS)
+-- H5. written in THIS server (no hop happened - a second autoexec run): nothing
+w = run({ place = SECOND, hop = { resume = true, from = "job-here" } })
+check("hop file written in this server: nothing", w.ok and #GETS == 0, #GETS)
+-- H6. already taken here (a copy loaded and wrote arrivedJob): nothing
+w = run({ place = SECOND, hop = { resume = true, arrived = "job-here" } })
+check("hop already taken in this server: nothing", w.ok and #GETS == 0, #GETS)
+-- H7. taken in the DROPPED server, not this one: loaded here
+w = run({ place = SECOND, hop = { resume = true, arrived = "job-dropped" } })
+check("taken only in the dropped server: loaded here", w.ok and #GETS == 1, #GETS)
+-- H8. another account's file: nothing
+w = run({ place = SECOND, hop = { resume = true, uid = 7 } })
+check("another account's hop: nothing", w.ok and #GETS == 0, #GETS)
+-- H9. the start place: the forward first (25 s), then the queued wait
+w = run({ place = START, hop = { resume = true } })
+check("hop through the start place: 25 s, then 20 s for the queued copy, then loaded",
+    w.ok and CLOCK >= 45 and #GETS == 1, CLOCK)
+-- H10. a crash note wins over the hop's (used up, no 20 s wait)
+w = run({ place = SECOND, flag = { start = true }, hop = { resume = true } })
+check("crash note and hop file: crash resume, at once", w.ok and #GETS == 1 and CLOCK < 20 and FILES[FLAG] == nil
+    and string.find(w.printed[#w.printed] or "", "crash resume", 1, true) ~= nil, CLOCK)
+
 print(all and "ALL PASS" or "SOME FAILED")

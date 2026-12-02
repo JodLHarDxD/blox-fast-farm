@@ -11,10 +11,13 @@ local epoch = 0
 local function stale(e) return e ~= epoch end
 local game = { JobId = "here", PlaceId = 1 }
 local E, HOLD, AFTER_JOIN, ROWS, log, LIST_HOOK
+-- TURN = { left = n }: another account is mid-hop for n more looks at the turn file.
+local TURN
 local function reset()
     E = { visited = {}, tally = { fails = 0 }, hopping = false, chalice = false }
     HOLD, AFTER_JOIN, ROWS, LIST_HOOK = false, nil, {}, nil
-    log = { joins = {}, chaliceStops = 0, carries = 0, stores = 0, files = 0 }
+    log = { joins = {}, chaliceStops = 0, carries = 0, stores = 0, files = 0, diag = {}, turns = 0 }
+    TURN = nil
     P.storeBeforeHop = function() log.stores += 1 log.storedBeforeJoin = (#log.joins == 0) end
     epoch = 0
 end
@@ -29,6 +32,21 @@ local function robloxList() return {} end
 local function carryState(resume) log.carries += 1 log.lastResume = resume return "carry" end
 local function fileWrite() log.files += 1 return true end
 local function queueReload() end
+-- ONE ACCOUNT HOPS AT A TIME, and the hop journal (above hop() in the file).
+local function turnRead()
+    if TURN and TURN.left > 0 then
+        TURN.left -= 1
+        return { other = true }
+    end
+    return nil
+end
+P.hopTurnWait = function(t) return t and 1 or 0 end
+local function turnWrite(done)
+    log.turns += 1
+    log.turnDone = done
+    if log.turnBeforeJoin == nil then log.turnBeforeJoin = (#log.joins == 0) end
+end
+P.hopDiag = function(ev) table.insert(log.diag, ev) end
 local function joinServer(id, myEpoch, gone)
     log.goneGiven = gone ~= nil
     -- the real one asks gone() right before the teleport call: no call then

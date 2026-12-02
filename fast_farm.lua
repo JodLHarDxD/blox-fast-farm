@@ -785,7 +785,7 @@ local CFG = {
 
 -- THE BUILD (user, 2026-10-07: "did you really push it?"): printed at load,
 -- on the panel's title, and in the hop carry - bumped with every change.
-local P = { running = false, config = CFG, handsOff = false, build = "2026-12-02.1" }
+local P = { running = false, config = CFG, handsOff = false, build = "2026-12-02.2" }
 _G.BFF = P
 -- PACKS (2026-11-22): what a key opens. The gate sets _G.BFF_ENT (feature ->
 -- expiry, 0 = for ever) and _G.BFF_KIND before this runs. No key (the raw
@@ -8708,6 +8708,19 @@ do
                 E.tally.joins += 1
                 local secs = os.time() - (tonumber(t.hopAt) or os.time())
                 if secs >= 0 and secs < 300 then E.tally.joinSecs += secs end
+                -- THE HOP JOURNAL: where the hop landed. Another server than
+                -- the one it chose = that one dropped you, and this is the
+                -- reconnect / rejoin (2026-12-02: "please reconnect").
+                pcall(function()
+                    if type(t.toJob) == "string" and t.toJob ~= game.JobId then
+                        P.hopDiag("arrived ELSEWHERE", string.format(
+                            "the hop chose %s - you are in %s: that server dropped you%s  ·  %d s after the hop  ·  %s",
+                            t.toJob, game.JobId, t.arrivedJob and " after you got there" or "", secs, via))
+                    else
+                        P.hopDiag("arrived", string.format("%d s after the hop  ·  %s", secs, via))
+                    end
+                    P.hopTurnFree()
+                end)
                 t.arrivedJob = game.JobId
                 t.tally = E.tally          -- with this join in it
                 pcall(function() fileWrite(HttpService:JSONEncode(t)) end)
@@ -8810,22 +8823,55 @@ do
             return out
         end
 
+        -- THE ROBLOX LIST, NOT GIVEN UP ON ONE ANSWER (2026-12-02, user: "server
+        -- hopping is not working"). The game's own browser has answered page 1
+        -- with an empty table since 2026-12-01 (a game update), so every hop
+        -- reads this list - and the log showed "0 listed" round after round
+        -- (Roblox's "too many requests" when two accounts hop together): one
+        -- failed answer was the whole round. Now each page is asked up to 3
+        -- times (2 s, 4 s apart); what the answer was is kept (E.robloxWhy);
+        -- and a list read in the last 3 minutes is used when a fresh one
+        -- cannot be had (the servers already joined are left out by
+        -- pickServers either way).
         local function robloxList(myEpoch)
             local out, cursor = {}, ""
+            E.robloxWhy = nil
             for _ = 1, 3 do
                 if stale(myEpoch) then break end
                 local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
                     game.PlaceId, (cursor ~= "") and ("&cursor=" .. cursor) or "")
-                local ok, body = pcall(function() return game:HttpGet(url) end)
-                task.wait()     -- never run on from HttpGet: the top of this file
-                if not ok or type(body) ~= "string" then break end
-                local ok2, data = pcall(function() return HttpService:JSONDecode(body) end)
-                if not ok2 or type(data) ~= "table" or type(data.data) ~= "table" then break end
+                local data
+                for try = 1, 3 do
+                    local ok, body = pcall(function() return game:HttpGet(url) end)
+                    task.wait()     -- never run on from HttpGet: the top of this file
+                    if ok and type(body) == "string" then
+                        local ok2, d = pcall(function() return HttpService:JSONDecode(body) end)
+                        if ok2 and type(d) == "table" and type(d.data) == "table" then
+                            data = d
+                            break
+                        end
+                        local e = ok2 and type(d) == "table" and type(d.errors) == "table" and d.errors[1]
+                        E.robloxWhy = (type(e) == "table" and e.message) and ("Roblox said " .. tostring(e.message))
+                            or "an answer that is not a server list"
+                    else
+                        E.robloxWhy = "the call failed: " .. tostring(body)
+                    end
+                    if try == 3 or stale(myEpoch) then break end
+                    task.wait(2 * try)
+                end
+                if not data then break end
                 for _, s in ipairs(data.data) do
                     table.insert(out, { id = s.id, count = s.playing, max = s.maxPlayers })
                 end
                 cursor = data.nextPageCursor
                 if type(cursor) ~= "string" or cursor == "" then break end
+            end
+            if #out > 0 then
+                E.rowsCache = { at = os.clock(), rows = out }
+            elseif E.rowsCache and os.clock() - E.rowsCache.at < 180 then
+                E.robloxWhy = string.format("%s - the list read %d s ago used", tostring(E.robloxWhy or "no answer"),
+                    math.floor(os.clock() - E.rowsCache.at))
+                out = E.rowsCache.rows
             end
             return out
         end
@@ -8895,6 +8941,67 @@ do
             return false
         end
 
+        -- ONE ACCOUNT HOPS AT A TIME (2026-12-02, user: "with multiple accounts
+        -- hopping it says disconnected, unknown error"). The logs: this PC has
+        -- 7.3 GB, three clients keep Roblox at memory pressure level 3 all
+        -- session, and the two drops of the day (08:03 and 08:05 UTC) were two
+        -- accounts teleporting together - two new maps loading at once. A hop
+        -- now takes the turn in a file every account shares (the executor's
+        -- folder): another account's turn under HOP_TURN s old = wait for it
+        -- (its arrival frees it sooner). P.hopTurnWait is pure for the tests.
+        local HOP_TURN_FILE, HOP_TURN = "bff_hop_turn.json", 45
+        -- turn = the file's { uid, at, done }; -> seconds to wait (0 = go).
+        function P.hopTurnWait(turn, uid, now)
+            if type(turn) ~= "table" or turn.uid == nil or turn.uid == uid or turn.done then return 0 end
+            local age = now - (tonumber(turn.at) or 0)
+            if age < 0 or age >= HOP_TURN then return 0 end
+            return HOP_TURN - age
+        end
+        local function turnRead()
+            local ok, t = pcall(function()
+                if not (isfile and isfile(HOP_TURN_FILE)) then return nil end
+                return HttpService:JSONDecode(readfile(HOP_TURN_FILE))
+            end)
+            return ok and t or nil
+        end
+        local function turnWrite(done)
+            pcall(function()
+                if writefile then
+                    writefile(HOP_TURN_FILE, HttpService:JSONEncode({ uid = player.UserId, at = os.time(), done = done }))
+                end
+            end)
+        end
+        -- Arrived (takeCarry): our turn is over, the next account may go.
+        function P.hopTurnFree()
+            local t = turnRead()
+            if type(t) == "table" and t.uid == player.UserId and not t.done then turnWrite(true) end
+        end
+
+        -- THE HOP JOURNAL (user: "diagnose every part that is going wrong").
+        -- Every hop out, every arrival, every drop the next copy can see -
+        -- with your memory then - in bff_hop_journal.json (all accounts, the
+        -- last 80) and as a "[BFF] hopdiag:" line in the Roblox log.
+        local JOURNAL = "bff_hop_journal.json"
+        function P.hopDiag(event, detail)
+            local mb = nil
+            pcall(function() mb = math.floor(game:GetService("Stats"):GetTotalMemoryUsageMb()) end)
+            local line = string.format("%s  ·  %s%s", tostring(event), tostring(detail or ""),
+                mb and string.format("  ·  memory %d MB", mb) or "")
+            print("[BFF] hopdiag: " .. line)
+            pcall(function()
+                if not (readfile and writefile) then return end
+                local list = {}
+                if isfile and isfile(JOURNAL) then
+                    local ok, d = pcall(function() return HttpService:JSONDecode(readfile(JOURNAL)) end)
+                    if ok and type(d) == "table" then list = d end
+                end
+                table.insert(list, { t = os.time(), uid = player.UserId, job = game.JobId, place = game.PlaceId,
+                    event = event, detail = detail, mb = mb })
+                while #list > 80 do table.remove(list, 1) end
+                writefile(JOURNAL, HttpService:JSONEncode(list))
+            end)
+        end
+
         -- THE HOP. Refused outright with the chalice; looked at again right before
         -- every teleport call. keepAway: seconds this server stays off the
         -- list beyond the usual (a Fire Flower came here: 5-15 min of none).
@@ -8955,7 +9062,8 @@ do
                 if order == "most" and P.pingRank then cands = P.pingRank(cands) end
                 E.lastList = string.format("%d listed, %d worth joining  ·  %s", #(rows or {}), #cands,
                     via == "browser" and "the game's server browser"
-                        or ("the Roblox server list - " .. tostring(E.listWhy or "the game's was empty")))
+                        or ("the Roblox server list" .. (E.robloxWhy and (" (" .. E.robloxWhy .. ")") or "")
+                            .. "  ·  the game's browser: " .. tostring(E.listWhy or "empty")))
                 print("[BFF] hop: " .. E.lastList)
                 for i, s in ipairs(cands) do
                     if i > 5 or gone() then break end
@@ -8964,6 +9072,21 @@ do
                         markChalice()
                         return false
                     end
+                    -- Another account mid-hop: its turn first.
+                    local waited = 0
+                    while not gone() do
+                        local w = P.hopTurnWait(turnRead(), player.UserId, os.time())
+                        if w <= 0 then break end
+                        E.note = string.format("hop: another account is hopping - waiting for its turn  %ds", math.ceil(w))
+                        say(E.note)
+                        task.wait(1)
+                        waited += 1
+                    end
+                    if gone() then break end
+                    if waited > 0 then P.hopDiag("waited", waited .. " s for another account's hop") end
+                    turnWrite(false)
+                    P.hopDiag("hop out", string.format("%s  ·  to %s (%d players)  ·  %s", tostring(why),
+                        tostring(s.id), tonumber(s.count) or -1, E.lastList or "?"))
                     E.visited[s.id] = os.time()
                     local carry = carryState(CFG.Hunt and P.running, s)
                     fileWrite(carry)
@@ -8975,6 +9098,8 @@ do
                     say(E.note)
                     joinServer(s.id, myEpoch, gone)
                     if gone() then break end
+                    P.hopDiag("join refused", tostring(E.lastJoin))
+                    turnWrite(true)
                     -- Still here: that one refused (full, gone, or teleports throttled).
                     E.tally.fails += 1
                     task.wait(1)
