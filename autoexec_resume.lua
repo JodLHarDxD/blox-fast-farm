@@ -22,6 +22,25 @@
 -- here. The queued copy gets 20 s to come first; fast_farm's own takeCarry
 -- then resumes the hunt from that same file.
 
+-- QUIET (2026-12-02): nothing in Roblox's own log - Roblox's crash handler sends
+-- that log with every crash report. This account's lines go to its own log in
+-- the executor's workspace (bff_log_<UserId>.txt, fast_farm's too), and to
+-- Roblox's only with _G.BFF_LOUD = true.
+local print = (function(roblox)
+    return function(s)
+        pcall(function()
+            local f = "bff_log_" .. tostring(game:GetService("Players").LocalPlayer.UserId) .. ".txt"
+            local l = os.date("!%Y-%m-%dT%H:%M:%SZ ") .. tostring(s) .. "\n"
+            if appendfile and isfile and isfile(f) then
+                appendfile(f, l)
+            elseif writefile then
+                writefile(f, ((isfile and isfile(f) and readfile(f)) or "") .. l)
+            end
+        end)
+        if _G.BFF_LOUD then roblox(s) end
+    end
+end)(print)
+
 -- PlaceId is only certain once the game has loaded.
 if not game:IsLoaded() then game.Loaded:Wait() end
 local START_PLACE = 2753915549
@@ -114,9 +133,26 @@ end
 local buster = string.find(url, "?", 1, true) and "&cb=" or "?cb="
 local got, src = pcall(function() return game:HttpGet(url .. buster .. tostring(tick())) end)
 -- A scheduler pass between HttpGet and the first print (Roblox 0.746 + Velocity:
--- a print straight after HttpGet killed the client, 2026-11-06).
+-- a print straight after HttpGet killed client, 2026-11-06).
 task.wait()
-if not got or type(src) ~= "string" then
+-- THE KEEP (2026-12-02): what the gate served is kept beside fast_farm's own
+-- (bff_cache_<UserId>.lua + its time); used only when the gate does not answer
+-- at all, under 6 h old. A "no" (revoked, expired) is an answer: never kept,
+-- never replaced by the kept copy.
+if not got then src = nil end
+local kept = false
+local C = "bff_cache_" .. tostring(game:GetService("Players").LocalPlayer.UserId)
+if type(src) == "string" and #src > 100000 then
+    pcall(function() writefile(C .. ".lua", src) writefile(C .. ".json", '{"at":' .. os.time() .. '}') end)
+elseif type(src) ~= "string" or src == "" then
+    pcall(function()
+        local at = HttpService:JSONDecode(readfile(C .. ".json")).at
+        if tonumber(at) and os.time() - at < 21600 and isfile(C .. ".lua") then
+            src, kept = readfile(C .. ".lua"), true
+        end
+    end)
+end
+if type(src) ~= "string" or src == "" then
     print("[BFF] " .. LABEL .. ": fast_farm could not be downloaded - load it by hand")
     return
 end
@@ -141,4 +177,4 @@ else
         how = pcall(_G.BFF.start) and ", farm started again" or ", Start failed - press it by hand"
     end
 end
-print("[BFF] " .. LABEL .. ": fast_farm reloaded" .. how)
+print("[BFF] " .. LABEL .. ": fast_farm reloaded" .. how .. (kept and " (the kept copy - the gate did not answer)" or ""))

@@ -8,6 +8,25 @@
 -- bff_team_<UserId>.json); TEAM only until that file is there.
 local TEAM = "Pirates"   -- or "Marines"
 
+-- QUIET (2026-12-02): nothing in Roblox's own log - Roblox's crash handler sends
+-- that log with every crash report. This account's lines go to its own log in
+-- the executor's workspace (bff_log_<UserId>.txt, fast_farm's too), and to
+-- Roblox's only with _G.BFF_LOUD = true.
+local print = (function(roblox)
+    return function(s)
+        pcall(function()
+            local f = "bff_log_" .. tostring(game:GetService("Players").LocalPlayer.UserId) .. ".txt"
+            local l = os.date("!%Y-%m-%dT%H:%M:%SZ ") .. tostring(s) .. "\n"
+            if appendfile and isfile and isfile(f) then
+                appendfile(f, l)
+            elseif writefile then
+                writefile(f, ((isfile and isfile(f) and readfile(f)) or "") .. l)
+            end
+        end)
+        if _G.BFF_LOUD then roblox(s) end
+    end
+end)(print)
+
 -- PlaceId is only certain once the game has loaded.
 if not game:IsLoaded() then game.Loaded:Wait() end
 local BLOX_FRUITS = {

@@ -17,23 +17,32 @@
 --              arrived, uid } - age = seconds since the hop (fresh 300 s)
 --   job        this server's JobId (default "job-here")
 --   queuedAt   the hop's queued copy shows up (_G.BFF) at this clock
+--   served     what the gate's HttpGet answers (default a short stand-in)
+--   keptAge    a kept copy (bff_cache_<uid>.lua, "KEPT") this many seconds old
 -- The file runs as RUN(game, task, print); its `return`s end RUN.
 local NOW = 1794290000
 local FILES, GETS, STARTS, CLOCK, GET_AT, PRINT_AT
 local _G = {}
-local os = { time = function() return NOW + CLOCK end }
+local os = { time = function() return NOW + CLOCK end, date = function() return "2026-12-02T00:00:00Z " end }
 local function tick() return CLOCK end
 local function isfile(n) return FILES[n] ~= nil end
 local function readfile(n)
     if FILES[n] == nil then error("no such file") end
     return FILES[n]
 end
-local function writefile(n, s) FILES[n] = s end
+local function writefile(n, s)
+    FILES[n] = s
+    if string.find(n, "^bff_log_") then table.insert(PRINT_AT, CLOCK) end
+end
 local delfile = function(n) FILES[n] = nil end
 local HttpService = {}
 -- Just enough JSON: the note is { at = n, start = b }.
 function HttpService:JSONDecode(s)
     if s == "{}" then return {} end
+    if not string.find(s, '"start"', 1, true) and not string.find(s, '"resume"', 1, true) then
+        local at = string.match(s, '"at"%s*:%s*(%d+)')
+        if at then return { at = tonumber(at) } end
+    end
     if string.find(s, '"resume"', 1, true) then
         local function str(k) return string.match(s, '"' .. k .. '"%s*:%s*"([^"]*)"') end
         local fu = string.match(s, '"freshUntil"%s*:%s*(%d+)')
@@ -83,6 +92,10 @@ local function mk(opts)
             '{"resume": %s, "freshUntil": %d, "fromJob": "%s"%s, "userId": %d}', tostring(h.resume ~= false),
             NOW + 300 - (h.age or 30), h.from or "job-before", h.arrived and (', "arrivedJob": "' .. h.arrived .. '"') or "", uid)
     end
+    if opts.keptAge then
+        FILES["bff_cache_42.lua"] = "KEPT"
+        FILES["bff_cache_42.json"] = string.format('{"at":%d}', NOW - opts.keptAge)
+    end
     if opts.keyFor then FILES["bff_key_" .. tostring(opts.keyFor) .. ".txt"] = "BFF-TEST" end
     local printed = {}
     local loaded = opts.loaded ~= false
@@ -98,7 +111,7 @@ local function mk(opts)
         table.insert(GETS, u)
         GET_AT = CLOCK
         if opts.getFails then error("HttpGet failed") end
-        return "-- fast_farm source"
+        return opts.served or "-- fast_farm source"
     end
     local task = { wait = function(s)
         CLOCK += (s or 0.03)

@@ -5,13 +5,32 @@ local function check(name, cond, detail)
     print((cond and "PASS " or "FAIL ") .. name)
     if not cond then print("  " .. tostring(detail)) all = false end
 end
+local function logged(w)
+    -- QUIET: what the script wrote to its log file (timestamps cut), and what
+    -- reached Roblox's own log (must be nothing).
+    w.roblox = w.printed
+    local out = {}
+    for _, f in ipairs({ "bff_log_42.txt" }) do
+        local s = FILES[f]
+        if s then
+            for l in string.gmatch(s, "[^\n]+") do table.insert(out, (string.gsub(l, "^%S+ ", "", 1))) end
+        end
+    end
+    w.printed = out
+    return w
+end
 local function run(opts)
     local w = mk(opts)
     local ok, err = pcall(RUN, w.game, w.task, w.print)
     w.ok, w.err = ok, err
-    return w
+    return logged(w)
 end
 local SECOND, START = 79091703265657, 2753915549
+-- QUIET: nothing ever reaches Roblox's own log
+do
+    local q = run({ place = SECOND, flag = { start = true } })
+    check("quiet: its lines in its own log, none in Roblox's", #q.roblox == 0 and #q.printed >= 1, #q.roblox)
+end
 local FLAG = "bff_crash_resume.json"
 
 -- 1. crashed while farming: fast_farm loaded and started, note used up
@@ -144,5 +163,23 @@ check("another account's drop note: nothing, left in place", w.ok and #GETS == 0
 w = run({ place = SECOND, flag = { start = true } })
 check("the Guard's crash note (no uid): taken as before", w.ok and #GETS == 1
     and string.find(w.printed[#w.printed] or "", "crash resume", 1, true) ~= nil, w.printed[#w.printed])
+
+-- ---------------------------------------------------------------- THE KEEP
+-- K1. the gate answers with the script: kept, with its time
+FILES = nil
+w = run({ place = SECOND, flag = { start = true }, served = string.rep("x", 200000) })
+check("the gate answers: the script kept", w.ok and FILES["bff_cache_42.lua"] ~= nil and FILES["bff_cache_42.json"] ~= nil,
+    tostring(w.err))
+-- K2. the gate down, a copy 1 h old: loaded from it, said so
+w = run({ place = SECOND, flag = { start = true }, getFails = true, keptAge = 3600 })
+check("gate down, kept copy 1 h old: loaded and started", w.ok and _G.BFF ~= nil and STARTS == 1, tostring(w.err))
+check("...says the kept copy", string.find(w.printed[#w.printed] or "", "kept copy", 1, true) ~= nil, w.printed[#w.printed])
+-- K3. the gate down, a copy 7 h old: not used
+w = run({ place = SECOND, flag = { start = true }, getFails = true, keptAge = 7 * 3600 })
+check("gate down, kept copy 7 h old: not loaded, says load by hand", w.ok and _G.BFF == nil
+    and string.find(w.printed[#w.printed] or "", "could not be downloaded", 1, true) ~= nil, w.printed[#w.printed])
+-- K4. the gate says no: the no is run, the kept copy is not
+w = run({ place = SECOND, flag = { start = true }, served = "warn('key revoked')", keptAge = 60 })
+check("the gate says no: the kept copy untouched, never loaded", w.ok and FILES["bff_cache_42.lua"] == "KEPT", FILES["bff_cache_42.lua"])
 
 print(all and "ALL PASS" or "SOME FAILED")

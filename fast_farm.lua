@@ -51,6 +51,81 @@
 -- own resume, which does. tools/checks.py (yieldcheck) keeps this first.
 task.wait()
 
+-- QUIET MODE (user, 2026-12-02: "why are we going to show Roblox what is
+-- happening - that is a big safety issue"). print() lands in Roblox's own log
+-- (%LOCALAPPDATA%\Roblox\logs), and Roblox's crash handler sends that log
+-- with every crash report (its command line: --attachment=..._Player_...
+-- _last.log). Chilli Hub writes nothing there at all. Every line of this file
+-- now goes to its own log in the executor's workspace - bff_log_<UserId>.txt,
+-- about the last 1.5 MB, the part before kept as bff_log_<UserId>.old.txt -
+-- and NOTHING to Roblox's. Lines carry UTC time. _G.BFF_LOUD = true (set
+-- before loading) puts them in Roblox's log as well, for a test session.
+-- Two locals only (the main chunk is at Luau's local limit): the right-hand
+-- side is read before they exist, so it is Roblox's own print and warn.
+local print, warn = print, warn
+do
+    local rawPrint, rawWarn = print, warn
+    local uid = 0
+    pcall(function() uid = game:GetService("Players").LocalPlayer.UserId end)
+    local FILE, OLD, MAX = "bff_log_" .. tostring(uid) .. ".txt", "bff_log_" .. tostring(uid) .. ".old.txt", 1500000
+    local size, pending = 0, {}
+    local function rotate()
+        pcall(function()
+            if isfile and isfile(FILE) then writefile(OLD, readfile(FILE)) end
+            writefile(FILE, "")
+        end)
+        size = 0
+    end
+    pcall(function()
+        if isfile and isfile(FILE) then
+            size = #readfile(FILE)
+            if size > MAX then rotate() end
+        end
+    end)
+    local function flush()
+        if #pending == 0 or not writefile then return end
+        local chunk = table.concat(pending, "\n") .. "\n"
+        table.clear(pending)
+        pcall(function()
+            if appendfile and isfile and isfile(FILE) then
+                appendfile(FILE, chunk)
+            else
+                writefile(FILE, ((isfile and isfile(FILE) and readfile(FILE)) or "") .. chunk)
+            end
+        end)
+        size += #chunk
+        if size > MAX then rotate() end
+    end
+    local function line(tag, ...)
+        local n = select("#", ...)
+        local parts = { ... }
+        for i = 1, n do parts[i] = tostring(parts[i]) end
+        table.insert(pending, os.date("!%Y-%m-%dT%H:%M:%SZ ") .. tag .. table.concat(parts, " ", 1, n))
+        if #pending > 200 then flush() end
+        if _G.BFF_LOUD then
+            if tag == "" then rawPrint(...) else rawWarn(...) end
+        end
+    end
+    print = function(...) line("", ...) end
+    warn = function(...) line("WARN ", ...) end
+    -- Written twice a second, and at once when a teleport starts (a hop
+    -- ends this copy: its last lines must not die with it). A newer copy
+    -- takes over the file; this one's loop then ends.
+    local token = {}
+    _G.BFF_LOGTOKEN = token
+    task.spawn(function()
+        while _G.BFF_LOGTOKEN == token do
+            task.wait(0.5)
+            flush()
+        end
+        flush()
+    end)
+    pcall(function()
+        game:GetService("Players").LocalPlayer.OnTeleport:Connect(function() flush() end)
+    end)
+    _G.BFF_LOGFLUSH = flush
+end
+
 -- ONLY IN BLOX FRUITS (user, 2026-11-15: two accounts open in Madium, and an
 -- execute - or a hop's queued reload - landed in Steal a Brainrot / Steal an
 -- Egg, whose anti-cheat caught it). Any other game: nothing runs, nothing is
@@ -789,7 +864,7 @@ local CFG = {
 
 -- THE BUILD (user, 2026-10-07: "did you really push it?"): printed at load,
 -- on the panel's title, and in the hop carry - bumped with every change.
-local P = { running = false, config = CFG, handsOff = false, build = "2026-12-02.3" }
+local P = { running = false, config = CFG, handsOff = false, build = "2026-12-02.4" }
 _G.BFF = P
 -- PACKS (2026-11-22): what a key opens. The gate sets _G.BFF_ENT (feature ->
 -- expiry, 0 = for ever) and _G.BFF_KIND before this runs. No key (the raw
@@ -8659,8 +8734,31 @@ do
                 code = code .. string.format("_G.BFF_LOCAL = %q\n", localFile)
                     .. string.format("pcall(function() loadstring(readfile(%q))() end)\n", localFile)
             else
-                code = code .. string.format("_G.BFF_SOURCE = %q\n", url)
-                    .. string.format("pcall(function() loadstring(game:HttpGet(%q .. %q .. tostring(tick())))() end)\n", url, buster)
+                -- THE KEEP (2026-12-02, after Chilli Hub's cached key token):
+                -- a copy the gate served is kept (bff_cache_<UserId>.lua, its
+                -- time beside it), and used ONLY when the gate does not answer
+                -- at all - under 6 h old. A "no" (a revoked or expired key) is
+                -- an answer: it runs, nothing kept is used, the revoke stays
+                -- instant. A served script is far over 100 KB; a "no" is a few
+                -- lines.
+                code = code .. string.format("_G.BFF_SOURCE = %q\n", url) .. string.format([[
+local P_ = game:GetService("Players")
+while not P_.LocalPlayer do task.wait() end
+local C_ = "bff_cache_" .. tostring(P_.LocalPlayer.UserId)
+local ok_, s_ = pcall(function() return game:HttpGet(%q .. %q .. tostring(tick())) end)
+task.wait()
+if not ok_ then s_ = nil end         -- the error's text is not a script
+if type(s_) == "string" and #s_ > 100000 then
+    pcall(function() writefile(C_ .. ".lua", s_) writefile(C_ .. ".json", '{"at":' .. os.time() .. '}') end)
+elseif type(s_) ~= "string" or s_ == "" then
+    pcall(function()
+        local at = game:GetService("HttpService"):JSONDecode(readfile(C_ .. ".json")).at
+        if tonumber(at) and os.time() - at < 21600 and isfile(C_ .. ".lua") then s_ = readfile(C_ .. ".lua") end
+    end)
+end
+local fn_ = type(s_) == "string" and loadstring(s_)
+if fn_ then pcall(fn_) end
+]], url, buster)
             end
             if pcall(q, code) then E.queued = true end
         end
@@ -34411,6 +34509,22 @@ do
                     teleporting = st ~= Enum.TeleportState.Failed
                 end),
             }
+        end)
+        -- THE HEARTBEAT (quiet mode). The Guard read "[BFF] running" in
+        -- Roblox's log to know that a crashed session was farming (and so
+        -- whether to bring it back); that log has no [BFF] lines any more.
+        -- bff_state_<UserId>.json in the workspace, every 10 s.
+        task.spawn(function()
+            local f = "bff_state_" .. tostring(player.UserId) .. ".json"
+            while _G.BFF == P do
+                pcall(function()
+                    if writefile then
+                        writefile(f, HS:JSONEncode({ at = os.time(), uid = player.UserId, place = game.PlaceId,
+                            job = game.JobId, build = P.build, running = P.running == true }))
+                    end
+                end)
+                task.wait(10)
+            end
         end)
         -- A drop with no prompt (or one missed): the link gone while farming.
         task.spawn(function()

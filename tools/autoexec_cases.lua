@@ -5,13 +5,32 @@ local function check(name, cond, detail)
     print((cond and "PASS " or "FAIL ") .. name)
     if not cond then print("  " .. tostring(detail)) all = false end
 end
+local function logged(w)
+    -- QUIET: what the script wrote to its log file (timestamps cut), and what
+    -- reached Roblox's own log (must be nothing).
+    w.roblox = w.printed
+    local out = {}
+    for _, f in ipairs({ "bff_log_42.txt" }) do
+        local s = (LOGS or FILES)[f]
+        if s then
+            for l in string.gmatch(s, "[^\n]+") do table.insert(out, (string.gsub(l, "^%S+ ", "", 1))) end
+        end
+    end
+    w.printed = out
+    return w
+end
 local function run(opts)
     local w = mk(opts)
     local ok, err = pcall(RUN, w.game, w.task, w.print)
     w.ok, w.err = ok, err
-    return w
+    return logged(w)
 end
 local THIRD, FIRST = 100117331123089, 2753915549
+-- QUIET: nothing ever reaches Roblox's own log
+do
+    local q = run({ place = THIRD, joinAfter = 1 })
+    check("quiet: the line is in its own log, none in Roblox's", #q.roblox == 0 and #q.printed == 1, #q.roblox)
+end
 
 -- 1. a Blox Fruits join with no team: SetTeam Pirates until you are on it
 local w = run({ place = THIRD, joinAfter = 2 })

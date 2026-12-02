@@ -9,7 +9,12 @@
 --   kept       what fast_farm keeps in bff_team_<UserId>.json (nil = no file)
 -- The file runs as RUN(game, task, print); its `return`s end RUN.
 local KEPT, READ_NAME
+-- QUIET: the script's lines go to its log file (LOGS), never to Roblox's print.
+local LOGS = {}
+local function isfile(n) return LOGS[n] ~= nil end
+local function writefile(n, s) LOGS[n] = s end
 local function readfile(n)
+    if LOGS[n] then return LOGS[n] end
     READ_NAME = n
     if KEPT == nil then error("no such file") end
     return "json"
@@ -18,6 +23,7 @@ local HttpService = { JSONDecode = function() return KEPT end }
 local function mk(opts)
     local calls, printed = {}, {}
     local clock = 0
+    for k in pairs(LOGS) do LOGS[k] = nil end
     KEPT, READ_NAME = opts.kept, nil
     local player = { UserId = 42, Team = opts.team, PlayerGui = { Main = { ChooseTeam = { Visible = true } } } }
     local cf = {}
