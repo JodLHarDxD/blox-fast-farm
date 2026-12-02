@@ -785,7 +785,7 @@ local CFG = {
 
 -- THE BUILD (user, 2026-10-07: "did you really push it?"): printed at load,
 -- on the panel's title, and in the hop carry - bumped with every change.
-local P = { running = false, config = CFG, handsOff = false, build = "2026-12-01.2" }
+local P = { running = false, config = CFG, handsOff = false, build = "2026-12-02.1" }
 _G.BFF = P
 -- PACKS (2026-11-22): what a key opens. The gate sets _G.BFF_ENT (feature ->
 -- expiry, 0 = for ever) and _G.BFF_KIND before this runs. No key (the raw
@@ -5696,8 +5696,12 @@ do
                 table.insert(all, { path = "tap", pose = "safe" })
                 table.insert(all, { path = "tap", pose = "melee" })
             end
-            table.insert(all, { path = "remote", variant = "new", pose = "safe" })
+            -- THE REAL CLICK (2026-12-02): the mouse button itself, aimed at
+            -- the pile - whatever the game binds a fruit's M1 to, a click
+            -- reaches it. From above first (a fruit's M1 flies), then close.
+            table.insert(all, { path = "keys", pose = "safe" })
             table.insert(all, { path = "keys", pose = "melee" })
+            table.insert(all, { path = "remote", variant = "new", pose = "safe" })
         else
             -- A gun (THE GUN): the game's own shot past the heat when that is
             -- switched on, held like a player when it fires while held
@@ -5733,16 +5737,16 @@ do
     end
 
     function probeM1(name, tool)
-        -- A fruit whose game table has no M1 (Ice): nothing to try, ever -
-        -- its M1 is swung by a weapon that has one (attackTick).
-        if toolType(tool) == "Blox Fruit" and P.fruitM1(name, tool) == false then
-            m1Plan[name] = false
-            m1Retry[name] = math.huge
-            P.m1Fails[name] = nil
-            P.m1Notes[name] = "no M1 in the game (its moves list no TAP) - another weapon swings the M1"
-            print("[BFF] M1 " .. name .. ": " .. P.m1Notes[name])
-            return false
-        end
+        -- EVERY FRUIT IS TRIED (user, 2026-12-02: "Kitsune, Tiger, Light,
+        -- Ice - all have M1 attacks; we did the mastery on them. Fruit M1
+        -- should land the way a sword's M1 lands"). The game's fruit table
+        -- (GetFruitData, P.fruitM1) was read as proof: no TAP in it = "no M1
+        -- in the game", nothing tried, false for good. It is not proof - the
+        -- log 2026-12-02: Light-Light's table reads Z X C V F only, and
+        -- Light's moveset HAS a TAP (the normal attack; V2's Light Spear).
+        -- With the fruit on the wheel (supreme: never handed on) that was no
+        -- M1 at all. Now only what lands decides: its own ways are fired
+        -- at the pile, the first that takes HP off is kept.
         stats.probes += 1
         probing = true
         -- A SKILL'S DAMAGE IS NOT AN M1's (user, 2026-10-24: Lightning's M1
@@ -5986,7 +5990,7 @@ local function attackTick()
     -- 2026-10-09) - whatever the Attack page, your M1 pick or the mastery say.
     if pileCur and pileCur.noM1 and pileCur.noM1() then m1u = nil end
     -- M1 IS M1 (user, 2026-11-26: "If we select M1, it's gonna do M1"). A
-    -- weapon that has no M1 in the game (Ice) or whose M1 lands nothing right
+    -- weapon whose M1 lands nothing right
     -- now hands it on: to another weapon of this fight with M1 on, else to
     -- your fighting style - the M1 every character has. It used to be "no M1
     -- lands with Ice - let the skills carry it": Ice picked, its keys off =
@@ -29101,8 +29105,9 @@ local function buildUI()
             caption(v, "How an M1 lands is not a setting: each weapon's own ways are fired at "
                 .. "the pile for a moment and the first that takes HP off is kept. The remote "
                 .. "hit names every enemy in the pile, so one swing hits all of them. A fruit "
-                .. "with no M1 in the game (Ice) - or an M1 that lands nothing right now - "
-                .. "hands it to another weapon with M1 on, else your fighting style.")
+                .. "tries its own M1, then the real click from above and close. An M1 that "
+                .. "lands nothing right now is tried again soon; meanwhile it goes to another "
+                .. "weapon with M1 on, else your fighting style - never off the Attack wheel's pick.")
         end)
         fold(v, "Details", function(v)
             heading2(v, "skills: hit counts")

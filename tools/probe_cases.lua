@@ -97,8 +97,8 @@ check("...an old LeftClickRemote fruit: the click (the whole pile a tick) still 
     and way.path == "click" and TRIED[1] == "click", table.concat(TRIED, ","))
 reset() P.reprobe() TYPE, LANDS = "Blox Fruit", { tap = true, new = true }
 way = probeM1("Spin-Spin", fruitTool({}))
-check("...no Holding on the tool (no M1 bound): no tap tried", way and way.variant == "new"
-    and TRIED[1] == "new", table.concat(TRIED, ","))
+check("...no Holding on the tool (no M1 bound): no tap tried - the real click, then the remote",
+    way and way.variant == "new" and TRIED[1] == "keys" and not table.find(TRIED, "tap"), table.concat(TRIED, ","))
 
 -- 8. THE BUG: a skill's storm still hurting the pile was read as the M1 landing
 reset() P.reprobe() TYPE, DOT = "Blox Fruit", 20
@@ -160,31 +160,38 @@ check("...a saved 'Fruit M1' pick: no tap made up for a fruit without one",
     way and way.variant == "new" and not table.find(TRIED, "tap"), table.concat(TRIED, ","))
 CFG.M1Method = nil
 
--- A FRUIT WITH NO M1 IN THE GAME (user, 2026-11-26, the second account: "fruit
--- M1 not landing"). Its own table (GetFruitData) lists Z X C V and no TAP -
--- Ice. Nothing is tried, no 2 s probes every 12 / 24 / 48 s: false for good.
+-- THE TABLE IS NOT PROOF (user, 2026-12-02: "Kitsune, Tiger, Light, Ice -
+-- all have M1 attacks"). Light-Light's GetFruitData lists Z X C V F and no
+-- TAP, and Light's moveset has a TAP. A fruit is never written off by its
+-- table: its ways are fired, what lands decides.
 reset() P.reprobe()
-CLOCK = 1000                               -- past the unreadable table's 30 s wait
+CLOCK = 1000
 FRUIT_TABLE = {
     ["Ice-Ice"] = { Cooldown = { Z = 6, X = 9, C = 10, V = 16 }, Cost = { Z = 15 }, Lvl = { Z = 1 } },
+    ["Light-Light"] = { Cooldown = { Z = 5, X = 7, C = 9, V = 16, F = 3.75 } },
     ["Lightning-Lightning"] = { Cooldown = { TAP = 0.5, Z = 4 }, Cost = { TAP = 0 }, Lvl = { TAP = 0 } },
 }
-TYPE, LANDS = "Blox Fruit", { tap = true, new = true, keys = true }
-local asked0 = FRUIT_ASKED
+TYPE, LANDS = "Blox Fruit", { tap = true }
+way = probeM1("Light-Light", fruitTool({ Holding = true }))
+check("Light (no TAP in its table): its own M1 tried and kept", way and way.path == "tap" and TRIED[1] == "tap",
+    table.concat(TRIED, ","))
+reset() P.reprobe() CLOCK = 1000
+TYPE, LANDS = "Blox Fruit", { keys = true }
 way = probeM1("Ice-Ice", fruitTool({ Holding = true }))
-check("Ice (no TAP): false at once, not one way fired", way == false and #TRIED == 0, table.concat(TRIED, ","))
-check("...the game's table asked once", FRUIT_ASKED == asked0 + 1, FRUIT_ASKED - asked0)
-check("...never due again (no probing in the fight)", m1Due("Ice-Ice") == false)
-CLOCK += 100000
-check("...not even much later", m1Due("Ice-Ice") == false)
-check("...the note says why", string.find(P.m1Notes["Ice-Ice"] or "", "no M1 in the game", 1, true) ~= nil,
+check("Ice (no TAP in its table): tried; the real click lands - kept", way and way.path == "keys"
+    and TRIED[1] == "tap" and table.find(TRIED, "keys") ~= nil, table.concat(TRIED, ","))
+check("...never a 'no M1 in the game' note", not string.find(P.m1Notes["Ice-Ice"] or "", "no M1 in the game", 1, true),
     P.m1Notes["Ice-Ice"])
-check("P.fruitM1: Ice false, Lightning true, an unknown name nil",
+reset() P.reprobe() CLOCK = 1000
+TYPE, LANDS = "Blox Fruit", {}
+way = probeM1("Ice-Ice", fruitTool({ Holding = true }))
+check("nothing lands now: false, but due again later (not false for good)", way == false
+    and m1Due("Ice-Ice") == false, table.concat(TRIED, ","))
+CLOCK += 1000
+check("...due again later", m1Due("Ice-Ice") == true)
+check("P.fruitM1 still reads the table (Ice false, Lightning true, unknown nil)",
     P.fruitM1("Ice-Ice", fruitTool({})) == false and P.fruitM1("Lightning-Lightning", fruitTool({})) == true
     and P.fruitM1("Spin-Spin", fruitTool({})) == nil)
-check("P.fruitM1: a LeftClickRemote fruit has one, whatever its table says",
-    P.fruitM1("Ice-Ice", fruitTool({ LeftClickRemote = true })) == true)
-check("...the table read once per server, not per question", FRUIT_ASKED == asked0 + 1, FRUIT_ASKED - asked0)
 
 reset() P.reprobe()
 TYPE, LANDS = "Blox Fruit", { tap = true }
@@ -196,12 +203,5 @@ reset() P.reprobe()
 TYPE, LANDS = "Blox Fruit", { new = true }
 way = probeM1("Spin-Spin", fruitTool({}))
 check("a fruit the table does not name: tried as before", way and way.variant == "new", table.concat(TRIED, ","))
-
-reset()
-TYPE = "Blox Fruit"
-P.reprobe()
-check("reprobe: Ice due again (looked at again)", m1Due("Ice-Ice") == true)
-way = probeM1("Ice-Ice", fruitTool({ Holding = true }))
-check("...and found to have none again, nothing fired", way == false and #TRIED == 0, table.concat(TRIED, ","))
 
 print(all and "ALL PASS" or "SOME FAILED")
