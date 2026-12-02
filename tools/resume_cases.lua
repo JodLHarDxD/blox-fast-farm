@@ -130,4 +130,19 @@ w = run({ place = SECOND, flag = { start = true }, hop = { resume = true } })
 check("crash note and hop file: crash resume, at once", w.ok and #GETS == 1 and CLOCK < 20 and FILES[FLAG] == nil
     and string.find(w.printed[#w.printed] or "", "crash resume", 1, true) ~= nil, CLOCK)
 
+-- ---------------------------------------------------------------- AFTER A DROP (fast_farm's auto-rejoin)
+-- D1. this account's drop note: loaded, started, used up, said as a drop
+w = run({ place = SECOND, flag = { start = true, why = "drop", uid = 42 } })
+check("drop note, this account: loaded and started at once", w.ok and #GETS == 1 and STARTS == 1 and CLOCK < 20, CLOCK)
+check("drop note: used up", FILES[FLAG] == nil)
+check("drop note: says drop resume", w.printed[#w.printed] == "[BFF] drop resume: fast_farm reloaded, farm started again",
+    w.printed[#w.printed])
+-- D2. another account's drop note: not taken, left for its owner
+w = run({ place = SECOND, flag = { start = true, why = "drop", uid = 7 } })
+check("another account's drop note: nothing, left in place", w.ok and #GETS == 0 and FILES[FLAG] ~= nil, #GETS)
+-- D3. the Guard's note (no uid): any account, as before
+w = run({ place = SECOND, flag = { start = true } })
+check("the Guard's crash note (no uid): taken as before", w.ok and #GETS == 1
+    and string.find(w.printed[#w.printed] or "", "crash resume", 1, true) ~= nil, w.printed[#w.printed])
+
 print(all and "ALL PASS" or "SOME FAILED")

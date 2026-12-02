@@ -663,6 +663,10 @@ local CFG = {
     EliteQuest         = true,
     EliteLook          = 8,          -- seconds after a join to look before leaving
     HopRevisit         = 10,         -- minutes before a server looked at is tried again
+    -- AUTO-REJOIN (2026-12-02): the server dropped you while the farm ran
+    -- (lost connection, out of memory, shut down, idle) = back in by itself.
+    -- Never after a kick, a ban, the account elsewhere or a version mismatch.
+    AutoRejoin         = true,
 
     -- ---------- THE CIRCUIT (Targets page) ----------
     -- One species alone: its camp empty = wait this long for the respawn.
@@ -785,7 +789,7 @@ local CFG = {
 
 -- THE BUILD (user, 2026-10-07: "did you really push it?"): printed at load,
 -- on the panel's title, and in the hop carry - bumped with every change.
-local P = { running = false, config = CFG, handsOff = false, build = "2026-12-02.2" }
+local P = { running = false, config = CFG, handsOff = false, build = "2026-12-02.3" }
 _G.BFF = P
 -- PACKS (2026-11-22): what a key opens. The gate sets _G.BFF_ENT (feature ->
 -- expiry, 0 = for ever) and _G.BFF_KIND before this runs. No key (the raw
@@ -8971,6 +8975,7 @@ do
                 end
             end)
         end
+        P.hopTurnRead, P.hopTurnWrite = turnRead, turnWrite
         -- Arrived (takeCarry): our turn is over, the next account may go.
         function P.hopTurnFree()
             local t = turnRead()
@@ -34252,6 +34257,174 @@ do
     build()
 end
 -- (end of settings lock)
+
+-- =========================================================
+-- AUTO-REJOIN: A DROPPED SERVER IS NOT THE END OF THE FARM
+-- =========================================================
+-- (user, 2026-12-02: "if it crashes for any reason - not an update mismatch -
+-- it will rejoin and re-inject automatically itself"). The day's drops were
+-- not crashes: Roblox stayed open behind "Disconnected from game, please
+-- reconnect" (out of memory, two accounts hopping) - no crash dump, so the
+-- Guard never saw them, and the farm sat dead. The executor is still in
+-- that same Roblox process, so a teleport from here keeps it: the farm
+-- reads why it was dropped (GuiService's error code, and the game's network
+-- link gone), leaves the resume note for bff_resume.lua (this account's,
+-- start = true), takes the hop turn (one account at a time), and teleports
+-- back in - the start place first (a sea's own place takes only teleports
+-- its server starts), then this place. bff_resume.lua loads the farm over
+-- there and presses Start; the settings lock brings your modes back.
+-- WHAT A DISCONNECT IS (pure: tools/rejoin_test.py). code = the
+-- Enum.ConnectionError's name, msg = the prompt's text. -> "rejoin", "stay"
+-- (and the word that decided it), or nil (not a drop: a teleport that failed
+-- leaves you in the server, connected).
+REJOIN_NEVER = { "LuaKick", "Duplicate", "BlockedIP", "BySecurityPolicy", "Moderated", "IllegalTeleport",
+    "WrongVersion", "ProtocolMismatch", "Badhash", "ClientRequest", "CloudEditKick" }
+REJOIN_NEVER_WORDS = { "kicked", "banned", "same account", "another device", "exploit", "out of date",
+    "update roblox", "has been removed" }
+function rejoinKind(code, msg)
+    code = tostring(code or "")
+    local low = string.lower(tostring(msg or ""))
+    if string.find(code, "^Teleport") or string.find(code, "^Placelaunch") then return nil end
+    for _, w in ipairs(REJOIN_NEVER) do
+        if string.find(code, w, 1, true) then return "stay", w end
+    end
+    for _, w in ipairs(REJOIN_NEVER_WORDS) do
+        if string.find(low, w, 1, true) then return "stay", w end
+    end
+    if (code ~= "" and code ~= "OK") or string.find(low, "disconnect", 1, true) or string.find(low, "reconnect", 1, true)
+        or string.find(low, "lost connection", 1, true) or string.find(low, "shut down", 1, true) then
+        return "rejoin", code ~= "" and code ~= "OK" and code or "the prompt"
+    end
+    return nil
+end
+-- times = unix times of this account's past rejoins. -> allowed, why not.
+-- Six an hour at most: a server that drops you again and again (or a
+-- game that is down) is not hammered.
+REJOIN_PER_HOUR = 6
+function rejoinAllowed(times, now)
+    local n = 0
+    for _, t in ipairs(times or {}) do
+        if type(t) == "number" and now - t < 3600 and now >= t then n += 1 end
+    end
+    if n >= REJOIN_PER_HOUR then return false, n .. " rejoins in the last hour" end
+    return true, nil
+end
+-- (end of the rejoin rules)
+do
+    local function build()
+        local GuiService = game:GetService("GuiService")
+        local TS = game:GetService("TeleportService")
+        local HS = game:GetService("HttpService")
+        local START = 2753915549
+        local FILE = "bff_rejoin_" .. tostring(player.UserId) .. ".json"
+        local acted = false
+        -- A teleport on its way (a hop) drops the link for a moment too: never a drop.
+        local teleporting = false
+        P.rejoinNote = "no drop in this server"
+        local function linked()
+            local ok, on = pcall(function()
+                local nc = game:FindService("NetworkClient")
+                return nc ~= nil and nc:FindFirstChildOfClass("ClientReplicator") ~= nil
+            end)
+            return (not ok) or on       -- unreadable = taken as linked: never a rejoin on a guess
+        end
+        local function past()
+            local ok, d = pcall(function()
+                if not (isfile and isfile(FILE)) then return {} end
+                return HS:JSONDecode(readfile(FILE))
+            end)
+            return (ok and type(d) == "table") and d or {}
+        end
+        local function diag(ev, d)
+            P.rejoinNote = ev .. "  ·  " .. tostring(d)
+            if P.hopDiag then pcall(P.hopDiag, ev, d) else print("[BFF] rejoin: " .. P.rejoinNote) end
+        end
+        local function handle(msg)
+            if acted or teleporting or _G.BFF ~= P then return end
+            local code = ""
+            pcall(function() code = GuiService:GetErrorCode().Name end)
+            if not msg or msg == "" then pcall(function() msg = GuiService:GetErrorMessage() end) end
+            local kind, word = rejoinKind(code, msg)
+            if not kind then return end
+            -- A prompt with the link still up is not a drop (yet).
+            task.wait(2)
+            if (linked() and kind == "rejoin") or teleporting or _G.BFF ~= P then return end
+            acted = true
+            local farming = P.running or (P.hopPending and P.hopPending())
+            diag("dropped", string.format("%s  ·  \"%s\"  ·  %s%s", code, tostring(msg or ""), kind,
+                word and (" (" .. word .. ")") or ""))
+            if kind == "stay" then
+                diag("no rejoin", "a kick, a ban, the account elsewhere or a version mismatch: left to you")
+                return
+            end
+            if not CFG.AutoRejoin then diag("no rejoin", "Auto-rejoin is off") return end
+            if not farming then diag("no rejoin", "the farm was not running") return end
+            local list = past()
+            local ok, whyNot = rejoinAllowed(list, os.time())
+            if not ok then diag("no rejoin", whyNot) return end
+            -- Another account mid-hop: its turn first (two maps at once dropped both).
+            for _ = 1, 50 do
+                local w = (P.hopTurnWait and P.hopTurnRead) and P.hopTurnWait(P.hopTurnRead(), player.UserId, os.time()) or 0
+                if w <= 0 then break end
+                task.wait(1)
+            end
+            if P.hopTurnWrite then pcall(P.hopTurnWrite, false) end
+            table.insert(list, os.time())
+            while #list > 20 do table.remove(list, 1) end
+            pcall(function() if writefile then writefile(FILE, HS:JSONEncode(list)) end end)
+            -- The resume note bff_resume.lua reads: this account's, Start pressed over there.
+            pcall(function()
+                if writefile then
+                    writefile("bff_crash_resume.json", HS:JSONEncode({ at = os.time(), start = true, why = "drop",
+                        uid = player.UserId }))
+                end
+            end)
+            task.wait(3 + math.random() * 4)
+            for attempt = 1, 4 do
+                local place = (attempt % 2 == 1) and START or game.PlaceId
+                local failed, fwhy = false, nil
+                local c
+                pcall(function()
+                    c = TS.TeleportInitFailed:Connect(function(p, res, m)
+                        if p == player then failed, fwhy = true, tostring(m or res) end
+                    end)
+                end)
+                diag("rejoin", string.format("try %d: to place %d", attempt, place))
+                local okT, err = pcall(function() TS:Teleport(place, player) end)
+                if not okT then failed, fwhy = true, tostring(err) end
+                local t0 = os.clock()
+                while not failed and os.clock() - t0 < 20 do task.wait(0.5) end
+                if c then pcall(function() c:Disconnect() end) end
+                if not failed then return end          -- on its way (this copy ends with the server)
+                diag("rejoin refused", fwhy)
+                task.wait(10)
+            end
+            diag("no rejoin", "4 teleports refused - rejoin by hand")
+        end
+        -- Its own connections, not track()'s: Stop cuts those, and a drop after
+        -- a Stop / Start must still be seen. A newer copy of the script makes
+        -- this one's handler a no-op (_G.BFF ~= P).
+        pcall(function()
+            P.rejoinConns = {
+                GuiService.ErrorMessageChanged:Connect(function(m) task.spawn(handle, m) end),
+                player.OnTeleport:Connect(function(st)
+                    teleporting = st ~= Enum.TeleportState.Failed
+                end),
+            }
+        end)
+        -- A drop with no prompt (or one missed): the link gone while farming.
+        task.spawn(function()
+            while _G.BFF == P do
+                task.wait(3)
+                if not acted and not teleporting and (P.running or (P.hopPending and P.hopPending())) and not linked() then
+                    task.wait(5)
+                    if not linked() and not teleporting then handle("lost connection (no prompt)") end
+                end
+            end
+        end)
+    end
+    build()
+end
 
 -- Arrived by an elite hunt's hop: its settings back, and the hunt goes on.
 do

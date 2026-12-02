@@ -44,7 +44,9 @@ function HttpService:JSONDecode(s)
     local at = string.match(s, '"at"%s*:%s*(%d+)')
     local st = string.match(s, '"start"%s*:%s*(%a+)')
     if not at then error("bad json") end
-    return { at = tonumber(at), start = st == "true" }
+    local uid = string.match(s, '"uid"%s*:%s*(%d+)')
+    return { at = tonumber(at), start = st == "true", why = string.match(s, '"why"%s*:%s*"([^"]*)"'),
+        uid = tonumber(uid) }
 end
 local OPTS
 local function loadstring(src)
@@ -67,7 +69,9 @@ local function mk(opts)
     if opts.bff then _G.BFF = { running = false, start = function() STARTS += 1 end } end
     if opts.flag then
         local at = NOW - (opts.age or 30)
-        FILES["bff_crash_resume.json"] = string.format('{"at": %d, "start": %s}', at, tostring(opts.flag.start))
+        FILES["bff_crash_resume.json"] = string.format('{"at": %d, "start": %s%s%s}', at, tostring(opts.flag.start),
+            opts.flag.why and (', "why": "' .. opts.flag.why .. '"') or "",
+            opts.flag.uid and (', "uid": ' .. opts.flag.uid) or "")
     elseif opts.raw then
         FILES["bff_crash_resume.json"] = opts.raw
     end

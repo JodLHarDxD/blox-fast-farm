@@ -41,14 +41,23 @@ local GATE = "https://bff-gate.farmgate-7q.workers.dev/l"
 if not (isfile and readfile) then return end
 local HttpService = game:GetService("HttpService")
 
--- The Guard's note, if there is one and it is fresh.
+-- The Guard's note, if there is one and it is fresh. fast_farm's AUTO-REJOIN
+-- (2026-12-02: the server dropped you while farming) leaves the same note with
+-- why = "drop" and its account's uid: only that account takes it (every account
+-- shares this folder - another's join must not use it up).
 local function note()
     local ok, t = pcall(function()
         if not isfile(FLAG) then return nil end
         return HttpService:JSONDecode(readfile(FLAG))
     end)
-    if ok and type(t) == "table" and tonumber(t.at) and os.time() - t.at <= 300 then return t end
-    return nil
+    if not (ok and type(t) == "table" and tonumber(t.at) and os.time() - t.at <= 300) then return nil end
+    if t.uid ~= nil then
+        local mine = pcall(function()
+            assert(t.uid == game:GetService("Players").LocalPlayer.UserId)
+        end)
+        if not mine then return nil end
+    end
+    return t
 end
 
 -- The hop's note: resume on, fresh, from another server, not taken here yet.
@@ -84,15 +93,16 @@ if kind == "hop" then
 end
 local t
 if kind == "crash" then t = note() else t = hopNote() and { start = true } or nil end
+if kind == "crash" and t and t.why == "drop" then kind = "drop" end
 if not t then return end              -- another copy took it meanwhile
 if _G.BFF then return end             -- loaded already (by hand, or a hop's queued reload)
 
 -- Used up BEFORE the load: a crash during the load must not come back to it.
 -- (The hop's file stays: fast_farm's takeCarry reads it to resume the hunt.)
-if kind == "crash" then
+if kind ~= "hop" then
     if delfile then pcall(delfile, FLAG) else pcall(writefile, FLAG, "{}") end
 end
-local LABEL = (kind == "crash") and "crash resume" or "hop resume"
+local LABEL = kind .. " resume"
 
 local url = _G.BFF_SOURCE
 if not url then
