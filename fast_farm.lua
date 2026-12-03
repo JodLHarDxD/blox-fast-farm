@@ -864,7 +864,7 @@ local CFG = {
 
 -- THE BUILD (user, 2026-10-07: "did you really push it?"): printed at load,
 -- on the panel's title, and in the hop carry - bumped with every change.
-local P = { running = false, config = CFG, handsOff = false, build = "2026-12-02.4" }
+local P = { running = false, config = CFG, handsOff = false, build = "2026-12-03.1" }
 _G.BFF = P
 -- PACKS (2026-11-22): what a key opens. The gate sets _G.BFF_ENT (feature ->
 -- expiry, 0 = for ever) and _G.BFF_KIND before this runs. No key (the raw
@@ -24961,7 +24961,7 @@ local function buildUI()
                 .. "That count is the game's own: the script reads it (and the trade itself) and "
                 .. "never sends anything.")
             caption(v, "When they come back is a rule. The wiki's \"5 a day, new day 11:59 PM UTC+8\" "
-                .. "is wrong: jodl_37's own trades disprove it. Four rules fit all of them; the first "
+                .. "is wrong: Account1's own trades disprove it. Four rules fit all of them; the first "
                 .. "one still standing is shown, and each count the game says rules out any rule "
                 .. "that counted more than the game did.")
             caption(v, "Trades made while the script was not loaded are counted from the game's next "
@@ -33710,7 +33710,7 @@ end
 -- trade cooldown, how many trades I have left before cooldown" - read in
 -- Blox Fruits, not on Eldorado.
 --   THE COUNT  the game says it after every trade that goes through:
---              "Trade completed (2/5). Check your Inventory." (jodl_37's
+--              "Trade completed (2/5). Check your Inventory." (Account1's
 --              screenshots, 30 and 31 Oct). Taken as it comes: Remotes.CommE
 --              "Notify" (where a public trading bot looked for it) and any new
 --              label in your PlayerGui that says it. Only listened to:
@@ -33719,7 +33719,7 @@ end
 --              it went through (the same bot: start, update_state,
 --              countdown_cancel, leave). Offer[side].Items = what each gave.
 --   THE CLOCK  NOT the wiki's "5 a day, a new day at 11:59 PM UTC+8":
---              jodl_37 traded 30 Oct 23:38 and 23:54 IST and the game said
+--              Account1 traded 30 Oct 23:38 and 23:54 IST and the game said
 --              (1/5) at 16:24 on 31 Oct - the same UTC+8 day. No 24 h rule fits
 --              his 29 trades 30 Oct - 7 Nov either. Four rules do (RULES). The
 --              first one still standing is shown; a count the game says rules
@@ -34176,7 +34176,7 @@ do
                 end
             end
             table.insert(lines, "out     5 a day, a new day at 11:59 PM UTC+8 (the wiki)\n"
-                .. "        jodl_37: (1/5) on 31 Oct after 2 trades the same UTC+8 day")
+                .. "        Account1: (1/5) on 31 Oct after 2 trades the same UTC+8 day")
             return table.concat(lines, "\n")
         end
         function T.lines(max)

@@ -1,4 +1,4 @@
-"""Test the trade counter (TRADES, 2026-11-08): the rules against jodl_37's 29
+"""Test the trade counter (TRADES, 2026-11-08): the rules against Account1's 29
 real trades and the 3 counts the game showed him (all four fit, the wiki's
 day and the 24 h rules do not), the game's next count ruling rules out, the
 one needing the fewest unseen trades shown, a trade read off TradeEvent and

@@ -79,7 +79,7 @@ local RS = {}
 function RS:WaitForChild(n) if n == "Remotes" then return REMOTES end return nil end
 
 local PG = { DescendantAdded = ADDED }
-local player = { UserId = 8230031723 }
+local player = { UserId = 1000000001 }
 function player:FindFirstChildOfClass(c) if c == "PlayerGui" then return PG end return nil end
 function player:WaitForChild(n) if n == "PlayerGui" then return PG end return nil end
 local OTHERS = { [222] = { Name = "exodorxz" }, [333] = { Name = "Randyorton17" } }

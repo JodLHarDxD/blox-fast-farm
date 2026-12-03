@@ -32,7 +32,7 @@ local function IST(s)
 end
 local function hhmm(t) return os.date("%H:%M", t) end
 
--- jodl_37's 29 trades, 30 Oct - 7 Nov (IST, his trade-window screenshots),
+-- Account1's 29 trades, 30 Oct - 7 Nov (IST, his trade-window screenshots),
 -- and the three counts the game showed him: (2/5) after the 2nd, (1/5)
 -- after the 3rd, 5 of 5 after the 7th.
 local REAL = { "10-30 23:38", "10-30 23:54", "10-31 16:24", "10-31 16:36", "10-31 23:41", "10-31 23:57",
@@ -47,7 +47,7 @@ local function ledger(list, said)
     return out
 end
 
-local FILE = "bff_trades_8230031723.json"
+local FILE = "bff_trades_1000000001.json"
 local T
 -- The section built with this file on disk, listening, its clock NOW.
 local function withLedger(list, o)
@@ -60,7 +60,7 @@ local function withLedger(list, o)
 end
 local function msg(text) COMM_E:Fire("Notify", text) end
 local function done(other, gave, got, state)
-    local st = { Trader = { 8230031723, other }, State = { Type = state or "Processing" },
+    local st = { Trader = { 1000000001, other }, State = { Type = state or "Processing" },
         Offer = { { Items = gave }, { Items = got } } }
     TRADE_EVENT:Fire("start", { Trader = st.Trader, State = { Type = "NotReady" }, Offer = st.Offer })
     TRADE_EVENT:Fire("leave", st)
@@ -69,7 +69,7 @@ end
 do
     -- ======================================== the rules against his real trades
     withLedger(ledger(REAL, SAID))
-    check("every rule fits jodl_37's 29 trades and the 3 counts the game showed", next(T.out) == nil,
+    check("every rule fits Account1's 29 trades and the 3 counts the game showed", next(T.out) == nil,
         tostring(next(T.out)))
     check("...none needs a trade the script never saw", next(T.miss) == nil or (T.miss.cycle8 or 0) == 0, T.miss.cycle8)
     -- The wiki's day (a new day at 11:59 PM UTC+8 = 15:59 UTC) counts 3 where the game said 1.
